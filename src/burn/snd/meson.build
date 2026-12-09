@@ -49,6 +49,7 @@ all_burn_sounds = {
     's14001a': {'desc': 'TMS/SI S14001A speech', 'sources': ['s14001a.cpp']},
     'saa1099': {'desc': 'Philips SAA1099 PSG', 'sources': ['saa1099.cpp']},
     'samples': {'desc': 'Sample playback', 'sources': ['samples.cpp']},
+    'scsp': {'desc': 'Yamaha YMF292 SCSP', 'sources': ['scsp.cpp']},
     'segapcm': {'desc': 'Sega PCM', 'sources': ['segapcm.cpp']},
     'sn76477': {
         'desc': 'TI SN76477 complex sound generator',
@@ -87,6 +88,7 @@ all_burn_sounds = {
     'ymf278b': {'desc': 'Yamaha YMF278B core', 'sources': []},
     'ymz280b': {'desc': 'Yamaha YMZ280B PCM', 'sources': ['ymz280b.cpp']},
     'ymz770': {'desc': 'Yamaha YMZ770 sound', 'sources': []},
+    'rpp324': {'desc': 'Roland RPP-324 phrase player', 'sources': ['rpp324.cpp']},
 }
 
 # Enablement is derived from the parent's flat `enabled_components` set

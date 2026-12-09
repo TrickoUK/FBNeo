@@ -256,6 +256,7 @@ extern bool bBurnGunDrawReticles;
 extern int bRunPause;
 extern int bAltPause;
 extern int bAlwaysDrawFrames;
+extern bool bShowFrameTime;
 extern int nSlowMo;
 //extern INT32 bRunAhead;  // in burn.h! (partially platform agnostic feature)
 extern int kNetGame;
@@ -289,11 +290,13 @@ extern int nSavestateSlot;
 int ScrnInit();
 int ScrnExit();
 int ScrnSize();
+void ScrnSetArtworkTarget();
 int ScrnTitle();
 void SetPauseMode(bool bPause);
 int ActivateChat();
 void DeActivateChat();
 int BurnerLoadDriver(TCHAR *pszDriverName);
+bool BurnerDrvIsCDSystem();
 int StartFromReset(TCHAR *szDriverName, bool bLoadSram);
 void PausedRedraw(void);
 INT32 is_netgame_or_recording();
@@ -357,8 +360,9 @@ bool unzip_unzip_context(zip_t **zip_context, char *szFn, void **buf, size_t *bu
 bool unzip_exists_context(zip_t **zip_context, char *szFn);
 
 extern UINT64 nLoadMenuShowX;
-extern UINT64 nLoadMenuHwPreset[2];
-extern TCHAR szLoadMenuHwPresetName[2][MAX_PATH];
+extern UINT64 nLoadMenuHwButton[4];
+extern TCHAR szLoadMenuHwButtonName[4][MAX_PATH];
+extern INT32 nLoadMenuHwActiveBtn;
 extern int nLoadMenuShowY;
 extern int nLoadMenuExpand;
 extern int nLoadMenuBoardTypeFilter;

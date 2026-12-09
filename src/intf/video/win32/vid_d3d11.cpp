@@ -177,6 +177,8 @@ static bool bDeviceLost = false;
 static ID3D11VertexShader* pBasicVS = NULL;
 static ID3D11PixelShader* pBasicPS = NULL;
 static ID3D11PixelShader* pOSDPS = NULL;
+static ID3D11PixelShader* pPremulPS = NULL;				// premultiplied alpha textures (input replay joypad)
+static ID3D11BlendState* pBlendPremul = NULL;
 static ID3D11InputLayout* pBasicLayout = NULL;
 static ID3D11Buffer* pGameVB = NULL;
 static ID3D11Buffer* pOSDVB = NULL;
@@ -220,6 +222,17 @@ static int nConvPitch = 0;
 static RECT Dest = { 0, 0, 0, 0 };					// game image, client coordinates of hVidWnd
 static RECT Render = { 0, 0, 0, 0 };				// game image, render target coordinates
 
+// Artwork, composited here so the effects / shaders only touch the game image (see
+// BurnArtworkGetLayers): Dest / Render are the whole artwork, the game goes in ArtScreen
+static bool bArtLayered = false;
+static ID3D11Texture2D* pArtTexture[3] = { NULL, };		// under, multiply, add
+static ID3D11ShaderResourceView* pArtSRV[3] = { NULL, };
+static int nArtWidth = 0, nArtHeight = 0, nArtSerial = -1;
+static ID3D11Buffer* pArtVB = NULL;
+static ID3D11BlendState* pBlendAdd = NULL;
+static ID3D11BlendState* pBlendMul = NULL;
+static RECT ArtScreen = { 0, 0, 0, 0 };				// game image inside the artwork, render target coordinates
+
 // ----------------------------------------------------------------------------
 // Built-in shaders
 
@@ -236,7 +249,8 @@ static const char szBuiltinShaders[] =
 	"	float3 d = abs(c.rgb - float3(0.0, 0.0, 1.0 / 255.0));\n"
 	"	if (d.r < 0.5 / 255.0 && d.g < 0.5 / 255.0 && d.b < 0.5 / 255.0) discard;\n"
 	"	return float4(c.rgb, 1.0);\n"
-	"}\n";
+	"}\n"
+	"float4 ps_premul(VSOut i) : SV_Target { return tex0.Sample(samp0, i.uv); }\n";
 
 static const D3D11_INPUT_ELEMENT_DESC BasicLayout[] = {
 	{ "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -2293,10 +2307,8 @@ static void d3d11OSDFill(void* p, unsigned int nColour, RECT* pRect)
 	pSurf->bDirty = true;
 }
 
-static void d3d11OSDBlit(RECT* pDest, void* p, RECT* pSrc)
+static void d3d11OSDDraw(RECT* pDest, d3d11OSDSurface* pSurf, RECT* pSrc, ID3D11PixelShader* pPS, ID3D11BlendState* pBlend)
 {
-	d3d11OSDSurface* pSurf = (d3d11OSDSurface*)p;
-
 	if (pSurf == NULL || pDevice == NULL || pRenderTarget == NULL || pOSDVB == NULL) {
 		return;
 	}
@@ -2361,11 +2373,188 @@ static void d3d11OSDBlit(RECT* pDest, void* p, RECT* pSrc)
 	pContext->IASetVertexBuffers(0, 1, &pOSDVB, &nStride, &nOffset);
 	pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 	pContext->VSSetShader(pBasicVS, NULL, 0);
-	pContext->PSSetShader(pOSDPS, NULL, 0);
+	pContext->PSSetShader(pPS, NULL, 0);
 	pContext->PSSetShaderResources(0, 1, &pSurf->pSRV);
 	pContext->PSSetSamplers(0, 1, &pSamplerPoint);
-	pContext->OMSetBlendState(NULL, NULL, 0xFFFFFFFF);
+	pContext->OMSetBlendState(pBlend, NULL, 0xFFFFFFFF);
 	pContext->Draw(4, 0);
+	pContext->OMSetBlendState(NULL, NULL, 0xFFFFFFFF);
+}
+
+static void d3d11OSDBlit(RECT* pDest, void* p, RECT* pSrc)
+{
+	d3d11OSDDraw(pDest, (d3d11OSDSurface*)p, pSrc, pOSDPS, NULL);
+}
+
+// ----------------------------------------------------------------------------
+// Input replay joypad, drawn like the DX9 Alt blitter: a translucent box per active player, with
+// the released buttons in grey and the pressed inputs on top (both with a black outline)
+
+struct sMsgStruct {									// from vid_directx_support.cpp
+	TCHAR pMsgText[8][64];
+	COLORREF nColour;
+	DWORD nRGB;
+	int nPriority;
+	unsigned int nTimer;
+	int players_active;
+};
+extern sMsgStruct VidSJoystickMsg;
+
+#define D3D11_JOYPAD_WIDTH		300
+#define D3D11_JOYPAD_HEIGHT		64
+
+static d3d11OSDSurface* pJoypadSurf = NULL;			// premultiplied ARGB
+static d3d11OSDSurface* pJoypadMask = NULL;			// GDI draws the text here, white on black
+static HFONT hJoypadFont = NULL;
+static TCHAR JoypadText[8][64];
+static DWORD nJoypadRGB = 0;
+static int nJoypadPlayers = -1;
+
+static void d3d11JoypadExit()
+{
+	d3d11OSDReleaseSurface(pJoypadSurf);
+	pJoypadSurf = NULL;
+	d3d11OSDReleaseSurface(pJoypadMask);
+	pJoypadMask = NULL;
+	if (hJoypadFont) {
+		DeleteObject(hJoypadFont);
+		hJoypadFont = NULL;
+	}
+	nJoypadPlayers = -1;
+}
+
+// Blend a colour over the panel; pCoverage (0 - 255 per pixel, NULL = solid) scales the alpha
+static void d3d11JoypadBlend(int x0, int y0, int x1, int y1, UINT32 nARGB, const UINT32* pCoverage)
+{
+	UINT32* pBits = pJoypadSurf->pBits;
+	UINT32 a = nARGB >> 24, r = (nARGB >> 16) & 0xFF, g = (nARGB >> 8) & 0xFF, b = nARGB & 0xFF;
+
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > D3D11_JOYPAD_WIDTH) x1 = D3D11_JOYPAD_WIDTH;
+	if (y1 > D3D11_JOYPAD_HEIGHT) y1 = D3D11_JOYPAD_HEIGHT;
+
+	for (int y = y0; y < y1; y++) {
+		for (int x = x0; x < x1; x++) {
+			UINT32 sa = a;
+			if (pCoverage) {
+				UINT32 c = pCoverage[y * D3D11_JOYPAD_WIDTH + x];
+				UINT32 cov = c & 0xFF;
+				if (((c >> 8) & 0xFF) > cov) cov = (c >> 8) & 0xFF;
+				if (((c >> 16) & 0xFF) > cov) cov = (c >> 16) & 0xFF;
+				if (cov == 0) continue;
+				sa = a * cov / 255;
+			}
+			if (sa == 0) continue;
+
+			UINT32 d = pBits[y * D3D11_JOYPAD_WIDTH + x];
+			UINT32 inv = 255 - sa;
+			UINT32 da = ((d >> 24) & 0xFF) * inv / 255 + sa;
+			UINT32 dr = ((d >> 16) & 0xFF) * inv / 255 + r * sa / 255;
+			UINT32 dg = ((d >> 8) & 0xFF) * inv / 255 + g * sa / 255;
+			UINT32 db = (d & 0xFF) * inv / 255 + b * sa / 255;
+			pBits[y * D3D11_JOYPAD_WIDTH + x] = (da << 24) | (dr << 16) | (dg << 8) | db;
+		}
+	}
+}
+
+static void d3d11JoypadBox(int x, int y, int w, int h, UINT32 nFill, UINT32 nOutline)
+{
+	d3d11JoypadBlend(x, y, x + w, y + h, nFill, NULL);
+	d3d11JoypadBlend(x, y, x + w, y + 1, nOutline, NULL);
+	d3d11JoypadBlend(x, y + h - 1, x + w, y + h, nOutline, NULL);
+	d3d11JoypadBlend(x, y + 1, x + 1, y + h - 1, nOutline, NULL);
+	d3d11JoypadBlend(x + w - 1, y + 1, x + w, y + h - 1, nOutline, NULL);
+}
+
+// Text with a 1 pixel black outline (like the DX9 blitter's textout())
+static void d3d11JoypadText(const TCHAR* pText, int x, int y, UINT32 nARGB)
+{
+	int nLen = (int)_tcslen(pText);
+	bool bBlank = true;
+	for (int i = 0; i < nLen; i++) {
+		if (pText[i] != _T(' ')) bBlank = false;
+	}
+	if (bBlank) {
+		return;
+	}
+
+	HDC hDC = pJoypadMask->hDC;
+	HFONT hOldFont = (HFONT)SelectObject(hDC, hJoypadFont);
+	SetBkMode(hDC, TRANSPARENT);
+	SetTextColor(hDC, RGB(0xFF, 0xFF, 0xFF));
+	SetTextAlign(hDC, TA_TOP | TA_LEFT);
+
+	// the outline: the text at 1 pixel offsets, in black
+	static const int Offsets[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+	GdiFlush();
+	memset(pJoypadMask->pBits, 0, D3D11_JOYPAD_WIDTH * D3D11_JOYPAD_HEIGHT * 4);
+	for (int i = 0; i < 4; i++) {
+		TextOut(hDC, x + Offsets[i][0], y + Offsets[i][1], pText, nLen);
+	}
+	GdiFlush();
+	d3d11JoypadBlend(0, 0, D3D11_JOYPAD_WIDTH, D3D11_JOYPAD_HEIGHT, 0xFF000000, pJoypadMask->pBits);
+
+	// the text
+	memset(pJoypadMask->pBits, 0, D3D11_JOYPAD_WIDTH * D3D11_JOYPAD_HEIGHT * 4);
+	TextOut(hDC, x, y, pText, nLen);
+	GdiFlush();
+	d3d11JoypadBlend(0, 0, D3D11_JOYPAD_WIDTH, D3D11_JOYPAD_HEIGHT, nARGB, pJoypadMask->pBits);
+
+	SelectObject(hDC, hOldFont);
+}
+
+static void d3d11JoypadDraw()
+{
+	VidSDisplayCheckTimers();
+
+	if (nVidSDisplayStatus == 0 || VidSJoystickMsg.nTimer == 0) {
+		return;
+	}
+
+	if (pJoypadSurf == NULL) {
+		pJoypadSurf = (d3d11OSDSurface*)d3d11OSDCreateSurface(D3D11_JOYPAD_WIDTH, D3D11_JOYPAD_HEIGHT);
+		pJoypadMask = (d3d11OSDSurface*)d3d11OSDCreateSurface(D3D11_JOYPAD_WIDTH, D3D11_JOYPAD_HEIGHT);
+		hJoypadFont = CreateFont(19, 0, 0, 0, FW_DEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+								 ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, _T("Lucida Console"));
+		if (pJoypadSurf == NULL || pJoypadMask == NULL || hJoypadFont == NULL) {
+			d3d11JoypadExit();
+			return;
+		}
+	}
+
+	// redraw the panel when the message changes
+	if (nJoypadPlayers != VidSJoystickMsg.players_active || nJoypadRGB != VidSJoystickMsg.nRGB || memcmp(JoypadText, VidSJoystickMsg.pMsgText, sizeof(JoypadText))) {
+		memcpy(JoypadText, VidSJoystickMsg.pMsgText, sizeof(JoypadText));
+		nJoypadRGB = VidSJoystickMsg.nRGB;
+		nJoypadPlayers = VidSJoystickMsg.players_active;
+
+		GdiFlush();
+		memset(pJoypadSurf->pBits, 0, D3D11_JOYPAD_WIDTH * D3D11_JOYPAD_HEIGHT * 4);
+
+		if (nJoypadPlayers & 0x10) d3d11JoypadBox( 10, 0, 88, 40, 0x6f0822cf, 0xaf000000);
+		if (nJoypadPlayers & 0x20) d3d11JoypadBox(130, 0, 88, 40, 0x6f0822cf, 0xaf000000);
+
+		for (int i = 0; i < 3; i++) {
+			d3d11JoypadText(JoypadText[i | 4], 0, 4 + i * 8, 0x9f404040);							// released buttons
+			d3d11JoypadText(JoypadText[i | 0], 0, 4 + i * 8, 0xff000000 | (nJoypadRGB & 0xffffff));	// pressed inputs
+		}
+
+		pJoypadSurf->bDirty = true;
+	}
+
+	RECT src = { 0, 0, D3D11_JOYPAD_WIDTH, D3D11_JOYPAD_HEIGHT };
+	RECT dest = { Render.left, Render.bottom - D3D11_JOYPAD_HEIGHT, Render.left + D3D11_JOYPAD_WIDTH, Render.bottom };
+	if (dest.top < Render.top) {
+		src.top = Render.top - dest.top;
+		dest.top = Render.top;
+	}
+	if (dest.right > Render.right) {
+		src.right -= dest.right - Render.right;
+		dest.right = Render.right;
+	}
+
+	d3d11OSDDraw(&dest, pJoypadSurf, &src, pPremulPS, pBlendPremul);
 }
 
 static VidSOSDBackend D3D11OSDBackend = {
@@ -2374,7 +2563,8 @@ static VidSOSDBackend D3D11OSDBackend = {
 	d3d11OSDGetDC,
 	d3d11OSDReleaseDC,
 	d3d11OSDFill,
-	d3d11OSDBlit
+	d3d11OSDBlit,
+	1									// the input replay joypad is drawn by d3d11JoypadDraw()
 };
 
 // ----------------------------------------------------------------------------
@@ -2759,6 +2949,15 @@ static int d3d11CreateResources()
 		return 1;
 	}
 
+	if (FAILED(d3d11Compile(szBuiltinShaders, strlen(szBuiltinShaders), NULL, "ps_premul", true, false, &pCode))) {
+		return 1;
+	}
+	hr = pDevice->CreatePixelShader(pCode->GetBufferPointer(), pCode->GetBufferSize(), NULL, &pPremulPS);
+	pCode->Release();
+	if (FAILED(hr)) {
+		return 1;
+	}
+
 	// Vertex buffers
 	pGameVB = d3d11CreateDynamicBuffer(sizeof(d3d11Vertex) * 4, D3D11_BIND_VERTEX_BUFFER);
 	pOSDVB = d3d11CreateDynamicBuffer(sizeof(d3d11Vertex) * 4, D3D11_BIND_VERTEX_BUFFER);
@@ -2808,6 +3007,92 @@ static int d3d11CreateResources()
 	bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 	if (FAILED(pDevice->CreateBlendState(&bd, &pBlendAlpha))) {
 		return 1;
+	}
+
+	// premultiplied alpha: src + dst * (1 - src alpha)
+	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+	bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+	if (FAILED(pDevice->CreateBlendState(&bd, &pBlendPremul))) {
+		return 1;
+	}
+
+	// artwork layers: dst + src, dst * src
+	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+	bd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+	if (FAILED(pDevice->CreateBlendState(&bd, &pBlendAdd))) {
+		return 1;
+	}
+	bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
+	bd.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_COLOR;
+	if (FAILED(pDevice->CreateBlendState(&bd, &pBlendMul))) {
+		return 1;
+	}
+
+	pArtVB = d3d11CreateDynamicBuffer(sizeof(d3d11Vertex) * 4, D3D11_BIND_VERTEX_BUFFER);
+	if (pArtVB == NULL) {
+		return 1;
+	}
+
+	return 0;
+}
+
+static void d3d11ReleaseArtwork()
+{
+	for (int i = 0; i < 3; i++) {
+		D3D11_RELEASE(pArtSRV[i]);
+		D3D11_RELEASE(pArtTexture[i]);
+	}
+	nArtWidth = nArtHeight = 0;
+	nArtSerial = -1;
+}
+
+// (Re)upload the artwork layers when they've changed
+static int d3d11UploadArtwork(BurnArtworkLayers* pL)
+{
+	if (pL->nWidth != nArtWidth || pL->nHeight != nArtHeight || pArtTexture[0] == NULL) {
+		d3d11ReleaseArtwork();
+
+		D3D11_TEXTURE2D_DESC td;
+		memset(&td, 0, sizeof(td));
+		td.Width = pL->nWidth;
+		td.Height = pL->nHeight;
+		td.MipLevels = 1;
+		td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;			// = 0xAARRGGBB in memory
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+		for (int i = 0; i < 3; i++) {
+			if (FAILED(pDevice->CreateTexture2D(&td, NULL, &pArtTexture[i])) || FAILED(pDevice->CreateShaderResourceView(pArtTexture[i], NULL, &pArtSRV[i]))) {
+				d3d11ReleaseArtwork();
+				return 1;
+			}
+		}
+		nArtWidth = pL->nWidth;
+		nArtHeight = pL->nHeight;
+	}
+
+	if (pL->nSerial != nArtSerial) {
+	// what to send: only the layers that changed, and if we have the previous version,
+	// only the part that changed (a lamp blinking doesn't resend everything)
+	bool bPart = (nArtSerial == pL->nSerial - 1) && pL->nDirtyW > 0 && pL->nDirtyH > 0;
+	int nX = bPart ? pL->nDirtyX : 0, nY = bPart ? pL->nDirtyY : 0;
+	int nW = bPart ? pL->nDirtyW : pL->nWidth, nH = bPart ? pL->nDirtyH : pL->nHeight;
+		UINT32* pLayer[3] = { pL->pUnder, pL->pMul, pL->pAdd };
+		int nLayerSerial[3] = { pL->nSerialUnder, pL->nSerialOver, pL->nSerialOver };
+		for (int i = 0; i < 3; i++) {
+			if (nArtSerial >= 0 && nLayerSerial[i] <= nArtSerial) {
+				continue;					// this one hasn't changed
+			}
+			if (nArtSerial < 0 || !bPart) {
+				pContext->UpdateSubresource(pArtTexture[i], 0, NULL, pLayer[i], pL->nPitch * 4, 0);
+			} else {
+				D3D11_BOX box = { (UINT)nX, (UINT)nY, 0, (UINT)(nX + nW), (UINT)(nY + nH), 1 };
+				pContext->UpdateSubresource(pArtTexture[i], 0, &box, pLayer[i] + nY * pL->nPitch + nX, pL->nPitch * 4, 0);
+			}
+		}
+		nArtSerial = pL->nSerial;
 	}
 
 	return 0;
@@ -2873,6 +3158,10 @@ static void d3d11ReleaseDevice()
 
 	d3d11ReleaseShader();
 	d3d11ReleaseTextures();
+	d3d11ReleaseArtwork();
+	D3D11_RELEASE(pArtVB);
+	D3D11_RELEASE(pBlendMul);
+	D3D11_RELEASE(pBlendAdd);
 
 	for (int f = 0; f < 2; f++) {
 		for (int w = 0; w < 4; w++) {
@@ -2889,6 +3178,8 @@ static void d3d11ReleaseDevice()
 	D3D11_RELEASE(pGameVB);
 	D3D11_RELEASE(pBasicLayout);
 	D3D11_RELEASE(pOSDPS);
+	D3D11_RELEASE(pPremulPS);
+	D3D11_RELEASE(pBlendPremul);
 	D3D11_RELEASE(pBasicPS);
 	D3D11_RELEASE(pBasicVS);
 
@@ -2907,8 +3198,14 @@ static int d3d11Exit()
 {
 	bD3D11Ready = false;
 
+	if (bArtLayered) {
+		BurnArtworkSetLayered(0);
+		bArtLayered = false;
+	}
+
 	VidSExitOSD();
 	VidSSetOSDBackend(NULL);
+	d3d11JoypadExit();
 
 	VidSoftFXExit();
 
@@ -2943,6 +3240,16 @@ static int d3d11ImageInit()
 
 	nGameImageWidth = nVidImageWidth;
 	nGameImageHeight = nVidImageHeight;
+
+	// A SoftFX filter on an already large image (high resolution drivers) needs huge textures and
+	// buffers (4xBR on 3840x2160: 16384x16384, 1GB each) and brings nothing: run without it
+	if (nPreScaleEffect && (nGameImageWidth * nPreScaleZoom > 4096 || nGameImageHeight * nPreScaleZoom > 4096)) {
+#ifdef PRINT_DEBUG_INFO
+		dprintf(_T("  * SoftFX disabled: the %i x %i image is too large to prescale.\n"), nGameImageWidth, nGameImageHeight);
+#endif
+		nPreScaleEffect = 0;
+		nPreScaleZoom = 1;
+	}
 
 	// The texture is always 32-bit; SoftFX filters that can't output 32-bit run in 16-bit and get converted
 	nVidImageDepth = 32;
@@ -3029,6 +3336,9 @@ static int d3d11Init()
 	nGameWidth = nVidImageWidth;
 	nGameHeight = nVidImageHeight;
 	nRotateGame = 0;
+
+	// Artwork: composite it here, the game image (and the effects) stay at the game's size
+	bArtLayered = bDrvOkay && BurnArtworkSetLayered(1);
 
 	if (bDrvOkay) {
 		BurnDrvGetVisibleSize(&nGameWidth, &nGameHeight);
@@ -3261,7 +3571,18 @@ static int d3d11UpdateGeometry()
 
 	RECT View = rect;								// the area the view window covers
 
-	if (bVidArcaderes && nVidFullscreen && !bChangedDisplayMode && bVidDX9WinFullscreen) {
+	BurnArtworkLayers ArtLayers;
+	bool bArt = bArtLayered && BurnArtworkGetLayers(&ArtLayers);
+
+	if (bArt) {
+		// the whole artwork, in the game's orientation on screen
+		Dest = rect;
+		if (nRotateGame & 1) {
+			d3d11Scale(&Dest, ArtLayers.nHeight, ArtLayers.nWidth);
+		} else {
+			d3d11Scale(&Dest, ArtLayers.nWidth, ArtLayers.nHeight);
+		}
+	} else if (bVidArcaderes && nVidFullscreen && !bChangedDisplayMode && bVidDX9WinFullscreen) {
 		// arcade resolution in borderless mode: centre the image at 1:1
 		Dest.left = (rect.right + rect.left) / 2 - nGameWidth / 2;
 		Dest.right = Dest.left + nGameWidth;
@@ -3302,9 +3623,31 @@ static int d3d11UpdateGeometry()
 		return 1;
 	}
 
+	// Artwork: where the game goes (the layers are in the driver's orientation, like the game image)
+	if (bArt) {
+		float fW = (float)(Render.right - Render.left), fH = (float)(Render.bottom - Render.top);
+		float u0 = (float)ArtLayers.nScreenX / ArtLayers.nWidth, u1 = (float)(ArtLayers.nScreenX + ArtLayers.nScreenW) / ArtLayers.nWidth;
+		float v0 = (float)ArtLayers.nScreenY / ArtLayers.nHeight, v1 = (float)(ArtLayers.nScreenY + ArtLayers.nScreenH) / ArtLayers.nHeight;
+		float x0, x1, y0, y1;
+		switch (nRotateGame & 3) {
+			case 0:  x0 = u0 * fW;        x1 = u1 * fW;        y0 = v0 * fH;        y1 = v1 * fH;        break;
+			case 1:  x0 = v0 * fW;        x1 = v1 * fW;        y0 = fH - u1 * fH;   y1 = fH - u0 * fH;   break;
+			case 2:  x0 = fW - u1 * fW;   x1 = fW - u0 * fW;   y0 = fH - v1 * fH;   y1 = fH - v0 * fH;   break;
+			default: x0 = fW - v1 * fW;   x1 = fW - v0 * fW;   y0 = u0 * fH;        y1 = u1 * fH;        break;
+		}
+		ArtScreen.left = Render.left + (int)(x0 + 0.5f);
+		ArtScreen.right = Render.left + (int)(x1 + 0.5f);
+		ArtScreen.top = Render.top + (int)(y0 + 0.5f);
+		ArtScreen.bottom = Render.top + (int)(y1 + 0.5f);
+	}
+
 	// The quad for the game image (vertex order: 0 = TL, 1 = TR, 2 = BL, 3 = BR of the game image)
 	int nNewImageWidth = (nRotateGame & 1) ? (Dest.bottom - Dest.top) : (Dest.right - Dest.left);
 	int nNewImageHeight = (nRotateGame & 1) ? (Dest.right - Dest.left) : (Dest.bottom - Dest.top);
+	if (bArt) {
+		nNewImageWidth = (nRotateGame & 1) ? (ArtScreen.bottom - ArtScreen.top) : (ArtScreen.right - ArtScreen.left);
+		nNewImageHeight = (nRotateGame & 1) ? (ArtScreen.right - ArtScreen.left) : (ArtScreen.bottom - ArtScreen.top);
+	}
 
 	nImageWidth = nNewImageWidth;
 	nImageHeight = nNewImageHeight;
@@ -3346,9 +3689,55 @@ static int d3d11UpdateGeometry()
 			memcpy(GameQuad, Quad, sizeof(Quad));
 			d3d11UpdateBuffer(pGameVB, GameQuad, sizeof(GameQuad));
 		}
+
+		// the artwork layers: the same quad over the whole artwork, whole textures
+		if (bArt) {
+			d3d11SetVertex(&Quad[0], x[0], y[0], 0.0f, 0.0f, 1.0f);
+			d3d11SetVertex(&Quad[1], x[1], y[1], 1.0f, 0.0f, 1.0f);
+			d3d11SetVertex(&Quad[2], x[2], y[2], 0.0f, 1.0f, 1.0f);
+			d3d11SetVertex(&Quad[3], x[3], y[3], 1.0f, 1.0f, 1.0f);
+			d3d11UpdateBuffer(pArtVB, Quad, sizeof(Quad));
+		}
 	}
 
 	return 0;
+}
+
+// The artwork around / over the game: out = Add + Mul * (Under + game)
+static void d3d11DrawArtwork()
+{
+	BurnArtworkLayers L;
+	if (!bArtLayered || !BurnArtworkGetLayers(&L) || d3d11UploadArtwork(&L)) {
+		return;
+	}
+
+	D3D11_VIEWPORT vp;
+	vp.TopLeftX = (float)Render.left;
+	vp.TopLeftY = (float)Render.top;
+	vp.Width = (float)(Render.right - Render.left);
+	vp.Height = (float)(Render.bottom - Render.top);
+	vp.MinDepth = 0.0f;
+	vp.MaxDepth = 1.0f;
+	pContext->RSSetViewports(1, &vp);
+
+	UINT nStride = sizeof(d3d11Vertex), nOffset = 0;
+	pContext->IASetVertexBuffers(0, 1, &pArtVB, &nStride, &nOffset);
+	pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	pContext->IASetInputLayout(pBasicLayout);
+	pContext->VSSetShader(pBasicVS, NULL, 0);
+	pContext->PSSetShader(pBasicPS, NULL, 0);
+	pContext->PSSetSamplers(0, 1, &pSamplerLinear);
+
+	ID3D11BlendState* pBlend[3] = { pBlendAdd, pBlendMul, pBlendAdd };	// under, multiply, add
+	for (int i = 0; i < 3; i++) {
+		pContext->OMSetBlendState(pBlend[i], NULL, 0xFFFFFFFF);
+		pContext->PSSetShaderResources(0, 1, &pArtSRV[i]);
+		pContext->Draw(4, 0);
+	}
+
+	ID3D11ShaderResourceView* NullSRV = NULL;
+	pContext->PSSetShaderResources(0, 1, &NullSRV);
+	pContext->OMSetBlendState(NULL, NULL, 0xFFFFFFFF);
 }
 
 static void d3d11DrawGame(ID3D11ShaderResourceView* pSRV, float fAlpha)
@@ -3394,6 +3783,12 @@ static int d3d11Render()
 	pContext->RSSetState(pRasterState);
 
 	if (bTextureValid) {
+		// with artwork, the game (and the shader chain, which draws into Render) goes in its part of it
+		RECT ArtRender = Render;
+		if (bArtLayered) {
+			Render = ArtScreen;
+		}
+
 		D3D11_VIEWPORT vp;
 		vp.TopLeftX = (float)Render.left;
 		vp.TopLeftY = (float)Render.top;
@@ -3416,10 +3811,15 @@ static int d3d11Render()
 		ID3D11ShaderResourceView* NullSRV[16] = { NULL, };
 		pContext->PSSetShaderResources(0, 16, NullSRV);
 		pContext->VSSetShaderResources(0, 16, NullSRV);
+
+		Render = ArtRender;
 	}
+
+	d3d11DrawArtwork();
 
 	// OSD (status, messages, chat, netplay edit box)
 	VidSDisplayOSD(NULL, &Render, 0);
+	d3d11JoypadDraw();
 
 	return 0;
 }

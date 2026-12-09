@@ -1707,7 +1707,6 @@ static struct BurnRomInfo neogeoRomDesc[] = {
 
 	{ "sm1.sm1",           0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS                        }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 STD_ROM_PICK(neogeo)
@@ -1755,7 +1754,6 @@ static struct BurnRomInfo neoMVSRomDesc[] = {
 
 	{ "sm1.sm1",           0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS                        }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 STD_ROM_PICK(neoMVS)
@@ -1804,7 +1802,6 @@ static struct BurnRomInfo neotrackballRomDesc[] = {
 //	{ "sm1.sm1",					0x20000, 0x94416d67, BRF_ESS | BRF_PRG | BRF_BIOS							}, // 37 Z80 BIOS
 	{ "",							0x00000, 0x00000000, 0														}, // 37 Z80 BIOS
 	{ "sfix.sfix",					0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS										}, // 38 Text layer tiles
-	{ "000-lo.lo",					0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS										}, // 39 Zoom table
 };
 
 static struct BurnRomInfo ms5pcbBIOSRomDesc[] = {
@@ -1848,7 +1845,6 @@ static struct BurnRomInfo ms5pcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 static struct BurnRomInfo svcpcbBIOSRomDesc[] = {
@@ -1892,7 +1888,6 @@ static struct BurnRomInfo svcpcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 static struct BurnRomInfo kf2k3pcbBIOSRomDesc[] = {
@@ -1936,7 +1931,6 @@ static struct BurnRomInfo kf2k3pcbBIOSRomDesc[] = {
 
 	{ "",                  0x00000, 0x00000000, 0                                                   }, // 37 Z80 BIOS
 	{ "sfix.sfix",         0x20000, 0xc2ea0cfd, BRF_GRA | BRF_BIOS                                  }, // 38 Text layer tiles
-	{ "000-lo.lo",         0x20000, 0x5a86cff2, BRF_ESS | BRF_BIOS                                  }, // 39 Zoom table
 };
 
 struct BurnDriver BurnDrvNeoGeo = {
@@ -2020,18 +2014,16 @@ static struct BurnRomInfo neocdzRomDesc[] = {
 	{ "neocd_sz.rom",         0x080000, 0x42f6b6c4, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // by SMKDan!
 	{ "uni-bioscd33.rom",     0x080000, 0xff3abc59, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // by razoola!
 	{ "uni-bioscd32.rom",     0x080000, 0x0ffb3127, BRF_ESS | BRF_PRG | BRF_BIOS | BRF_OPT }, // also by razoola!
-	{ "",                     0x000000, 0x00000000, 0                                      }, // spacer woman, she just wants to love you
-	{ "000-lo.lo",            0x020000, 0x5a86cff2, BRF_ESS | BRF_PRG | BRF_BIOS           },
 };
 
 STD_ROM_PICK(neocdz)
 STD_ROM_FN(neocdz)
 
 struct BurnDriver BurnDrvNeocdz = {
-	"neocdz", NULL, "neogeo", NULL, "1996",
+	"neocdz", NULL, NULL, NULL, "1996",
 	"Neo Geo CDZ system\0", "System - media selected seperately", "SNK", "Neo Geo CDZ",
 	NULL, NULL, NULL, NULL,
-	BDF_GAME_WORKING /*| BDF_SYSTEM_ONLY*/, 2, HARDWARE_SNK_NEOCD, GBF_MISC, 0,
+	BDF_GAME_WORKING | BDF_BOARDROM, 2, HARDWARE_SNK_NEOCD, GBF_MISC, 0,
 	NULL, neocdzRomInfo, neocdzRomName, NULL, NULL, NULL, NULL, neoCDInputInfo, neoCDDIPInfo,
 	NeoCDInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000, 320, 224, 4, 3
@@ -2731,7 +2723,7 @@ struct BurnDriver BurnDrvMahretsu = {
 	"Mahjong Kyo Retsuden (NGM-004 ~ NGH-004)\0", NULL, "SNK", "Neo Geo MVS",
 	L"\u9EBB\u96C0\u72C2\u5217\u4F1D\0Mahjong Kyo Retsuden (NGM-004 ~ NGH-004)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_MAHJONG, GBF_MAHJONG, 0,
-	NULL, mahretsuRomInfo, mahretsuRomName, NULL, NULL, NULL, NULL, neomahjongInputInfo, neomahjongDIPInfo,
+	NULL, mahretsuRomInfo, mahretsuRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neomahjongDIPInfo,
 	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000, 304, 224, 4, 3
 };
@@ -12519,7 +12511,7 @@ struct BurnDriver BurnDrvJanshin = {
 	"Janshin Densetsu - Quest of Jongmaster\0", NULL, "Aicom", "Neo Geo MVS",
 	L"\u96C0\u795E\u4F1D\u8AAC - quest of jongmaster\0Jyanshin Densetsu\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_MAHJONG, GBF_MAHJONG, 0,
-	NULL, janshinRomInfo, janshinRomName, NULL, NULL, NULL, NULL, neomahjongInputInfo, neomahjongDIPInfo,
+	NULL, janshinRomInfo, janshinRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neomahjongDIPInfo,
 	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000,	320, 224, 4, 3
 };
@@ -13188,7 +13180,7 @@ struct BurnDriver BurnDrvMinasan = {
 	"Minasan no Okagesamadesu! Dai Sugoroku Taikai (MOM-001 ~ MOH-001)\0", NULL, "Monolith Corp.", "Neo Geo MVS",
 	L"\u307F\u306A\u3055\u3093\u306E\u304A\u304B\u3052\u3055\u307E\u3067\u3059\uFF01\0Minnasanno Okagesamadesu (MOM-001 ~ MOH-001)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_MAHJONG, GBF_MAHJONG, 0,
-	NULL, minasanRomInfo, minasanRomName, NULL, NULL, NULL, NULL, neomahjongInputInfo, neomahjongDIPInfo,
+	NULL, minasanRomInfo, minasanRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neomahjongDIPInfo,
 	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000,	304, 224, 4, 3
 };
@@ -13221,7 +13213,7 @@ struct BurnDriver BurnDrvBakatono = {
 	"Bakatonosama Mahjong Manyuuki (MOM-002 ~ MOH-002)\0", NULL, "Monolith Corp.", "Neo Geo MVS",
 	L"\u30D0\u30AB\u6BBF\u69D8 \u9EBB\u96C0\u6F2B\u904A\u8A18\0Bakatonosama Mahjong Manyuki (MOM-002 ~ MOH-002)\0", NULL, NULL, NULL,
 	BDF_GAME_WORKING, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_MAHJONG, GBF_MAHJONG, 0,
-	NULL, bakatonoRomInfo, bakatonoRomName, NULL, NULL, NULL, NULL, neomahjongInputInfo, neomahjongDIPInfo,
+	NULL, bakatonoRomInfo, bakatonoRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neomahjongDIPInfo,
 	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000,	304, 224, 4, 3
 };
@@ -16598,7 +16590,7 @@ static struct BurnRomInfo crswd2rcmRomDesc[] = {
 	{ "054-c1.c1",		0x400000, 0x8221b712, 3 | BRF_GRA },           //  2 Sprite data
 	{ "054-c2.c2",		0x400000, 0xd6c6183d, 3 | BRF_GRA },           //  3
 
-	{ "054-m1rcm.m1",	0x020000, 0x67815eda, 4 | BRF_ESS | BRF_PRG }, //  4 Z80 code
+	{ "054-m1rcm.m1",	0x020000, 0x2a491bab, 4 | BRF_ESS | BRF_PRG }, //  4 Z80 code
 
 	{ "054-v1rcm.v1",	0x200000, 0x45d86fa5, 5 | BRF_SND },           //  5 Sound data
 };
@@ -17345,12 +17337,12 @@ struct BurnDriver BurnDrvKarnovre = {
 };
 
 
-// Last Hope - Pink Bullets (bootleg AES to MVS conversion, no coin support) (Hack)
+// Last Hope - Pink Bullets v1.40 (bootleg AES to MVS conversion, no coin support) (Hack)
 
 static struct BurnRomInfo lasthopepbRomDesc[] = {
-	{ "ngdt-300-p1pb.bin", 0x100000, 0xb81dd2e0, 1 | BRF_ESS | BRF_PRG }, //  0 68K Code
+	{ "ngdt-300-p1pb.bin", 0x100000, 0x918bb988, 1 | BRF_ESS | BRF_PRG }, //  0 68K Code
 
-	{ "ngdt-300-s1pb.bin", 0x020000, 0xf0719dbb, 2 | BRF_GRA },		 	//  1 Text data
+	{ "ngdt-300-s1pb.bin", 0x020000, 0x36c54e06, 2 | BRF_GRA },		 	//  1 Text data
 
 	{ "ngdt-300-c1pb.bin", 0x400000, 0xbc2d2a8b, 3 | BRF_GRA },		 	//  2 Sprite data
 	{ "ngdt-300-c2pb.bin", 0x400000, 0x1673318d, 3 | BRF_GRA },		 	//  3
@@ -17369,7 +17361,7 @@ STD_ROM_FN(lasthopepb)
 
 struct BurnDriver BurnDrvLasthopepb = {
 	"lasthopepb", "lasthope", "neogeo", NULL, "2026",
-	"Last Hope - Pink Bullets (bootleg AES to MVS conversion, no coin support) (Hack)\0", NULL, "LoW", "Neo Geo MVS",
+	"Last Hope - Pink Bullets v1.40 (bootleg AES to MVS conversion, no coin support) (Hack)\0", NULL, "LoW", "Neo Geo MVS",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_BOOTLEG | BDF_HACK | BDF_CLONE, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO, GBF_HORSHOOT, 0,
 	NULL, lasthopepbRomInfo, lasthopepbRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neogeoDIPInfo,
@@ -17512,12 +17504,46 @@ STD_ROM_FN(turfmastsc)
 
 struct BurnDriver BurnDrvTurfmastsc = {
 	"turfmastsc", "turfmast", "neogeo", NULL, "2026",
-	"Neo Turf Masters / Big Tournament Golf: Scotland Course (Hack, v1.10)\0", NULL, "dericmiller", "Neo Geo MVS",
+	"Neo Turf Masters / Big Tournament Golf: Scotland Course (Hack, v1.10)\0", NULL, "hack (dericmiller)", "Neo Geo MVS",
 	NULL, NULL, NULL, NULL,
 	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_SWAPP, GBF_SPORTSMISC, 0,
 	NULL, turfmastscRomInfo, turfmastscRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neogeoDIPInfo,
 	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
 	0x1000,	304, 224, 4, 3
+};
+
+
+// Neo Turf Masters Plus / Big Tournament Golf Plus (Hack, v3.0)
+// https://github.com/theenemy-thd/NeoTurfMastersPlus
+static struct BurnRomInfo turfmastplusRomDesc[] = {
+	{ "200-p1pl.p1",	0x200000, 0x0f6a0b2a, 1 | BRF_ESS | BRF_PRG }, //  0 68K code
+
+	{ "200-s1pl.s1",	0x020000, 0xdf08a9ae, 2 | BRF_GRA },           //  1 Text layer tiles
+
+	{ "200-c1pl.c1",	0x400000, 0xbace1b78, 3 | BRF_GRA },           //  2 Sprite data
+	{ "200-c2pl.c2",	0x400000, 0xb007fea9, 3 | BRF_GRA },           //  3
+	{ "200-c3pl.c3",	0x400000, 0x10fc8214, 3 | BRF_GRA },           //  4
+	{ "200-c4pl.c4",	0x400000, 0x0f83f209, 3 | BRF_GRA },           //  5
+
+	{ "200-m1pl.m1",	0x020000, 0x3547983f, 4 | BRF_ESS | BRF_PRG }, //  6 Z80 code
+
+	{ "200-v1.v1",		0x200000, 0x00fd48d2, 5 | BRF_SND },           //  7 Sound data
+	{ "200-v2.v2",		0x200000, 0x082acb31, 5 | BRF_SND },           //  8
+	{ "200-v3.v3",		0x200000, 0x7abca053, 5 | BRF_SND },           //  9
+	{ "200-v4pl.v4",	0x200000, 0x176d83aa, 5 | BRF_SND },           // 10
+};
+
+STDROMPICKEXT(turfmastplus, turfmastplus, neogeo)
+STD_ROM_FN(turfmastplus)
+
+struct BurnDriver BurnDrvTurfmastplus = {
+	"turfmastplus", "turfmast", "neogeo", NULL, "2026",
+	"Neo Turf Masters Plus / Big Tournament Golf Plus (Hack, v3.0)\0", NULL, "hack (TheEnemy)", "Neo Geo MVS",
+	NULL, NULL, NULL, NULL,
+	BDF_GAME_WORKING | BDF_CLONE | BDF_HACK, 2, HARDWARE_PREFIX_CARTRIDGE | HARDWARE_SNK_NEOGEO | HARDWARE_SNK_SWAPP, GBF_SPORTSMISC, 0,
+	NULL, turfmastplusRomInfo, turfmastplusRomName, NULL, NULL, NULL, NULL, neogeoInputInfo, neogeoDIPInfo,
+	NeoInit, NeoExit, NeoFrame, NeoRender, NeoScan, &NeoRecalcPalette,
+	0x1000, 304, 224, 4, 3
 };
 
 
